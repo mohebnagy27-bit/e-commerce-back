@@ -84,9 +84,14 @@ export const env = Object.freeze({
 });
 
 if (!env.frontendUrl) {
+  if (isProduction) throw new Error('FRONTEND_URL must be set in production.');
   console.warn(
     '[config] FRONTEND_URL is not set. Cross-origin requests will be rejected by CORS.'
   );
+}
+
+if (isProduction && !env.databaseUrl) {
+  throw new Error('DATABASE_URL must be set in production.');
 }
 
 if (!env.googleClientId && nodeEnv !== 'test') {

@@ -251,6 +251,7 @@ model Order {
   orderNumber String @unique @map("order_number")
   userId      String @map("user_id") @db.Uuid
   checkoutKey String @map("checkout_key") // client-generated key; prevents duplicate orders
+  checkoutFingerprint String @map("checkout_fingerprint") // normalized checkout request; protects idempotency
 
   // Customer contact snapshot
   customerName  String @map("customer_name")
@@ -370,6 +371,7 @@ model Payment {
   @@unique([provider, providerTransactionId])
   @@index([orderId])
   @@index([status])
+  @@index([status, paidAt])
   @@index([confirmedById])
   @@map("payments")
 }

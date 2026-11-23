@@ -377,9 +377,12 @@ describe('Authentication & authorization', () => {
 
     it('rejects an expired refresh token', async () => {
       const { user, refreshToken } = await customerSession();
+      const createdAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
       await prisma.refreshToken.updateMany({
         where: { userId: user.id },
-        data: { expiresAt: new Date(Date.now() - 1000) },
+        // Keep the database invariant (expires_at > created_at) true while
+        // arranging a record that is expired at request time.
+        data: { createdAt, expiresAt: new Date(Date.now() - 1000) },
       });
 
       const res = await refreshCustomer(refreshToken);
