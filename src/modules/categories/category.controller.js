@@ -36,7 +36,7 @@ export const getAdminCategory = asyncHandler(async (req, res) => {
 
 export const createCategory = asyncHandler(async (req, res) => {
   const input = validateCreateCategoryBody(req.body);
-  const category = await categoryService.createCategory(input);
+  const category = await categoryService.createCategory(input, req.body?.imageData);
   res.status(201).json({
     success: true,
     message: 'Category created successfully.',
@@ -51,6 +51,27 @@ export const updateCategory = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     message: 'Category updated successfully.',
+    data: { category: toAdminCategory(category) },
+  });
+});
+
+export const uploadCategoryImage = asyncHandler(async (req, res) => {
+  const category = await categoryService.replaceCategoryImage(
+    validateIdParam(req.params.id),
+    req.body?.data,
+  );
+  res.status(200).json({
+    success: true,
+    message: 'Category image updated successfully.',
+    data: { category: toAdminCategory(category) },
+  });
+});
+
+export const removeCategoryImage = asyncHandler(async (req, res) => {
+  const category = await categoryService.removeCategoryImage(validateIdParam(req.params.id));
+  res.status(200).json({
+    success: true,
+    message: 'Category image removed successfully.',
     data: { category: toAdminCategory(category) },
   });
 });

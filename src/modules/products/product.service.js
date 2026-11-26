@@ -4,7 +4,7 @@ import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../utils/AppError.js';
 import { destroyProductImage, uploadProductImage } from '../../config/cloudinary.js';
 
-const include = { category: { select: { id: true, name: true, slug: true } }, images: { orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] }, variants: { where: { deletedAt: null }, orderBy: { createdAt: 'asc' }, include: { product: { select: { price: true } } } } };
+const include = { category: { select: { id: true, name: true, slug: true } }, images: { orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] }, variants: { where: { deletedAt: null }, orderBy: { createdAt: 'asc' }, include: { product: { select: { price: true } } } }, _count: { select: { orderItems: { where: { order: { status: { notIn: ['CANCELLED', 'RETURNED'] } } } } } } };
 const notFound = () => new AppError('Product not found.', 404, { code: 'PRODUCT_NOT_FOUND' });
 const imageNotFound = () => new AppError('Product image not found.', 404, { code: 'PRODUCT_IMAGE_NOT_FOUND' });
 const conflict = (m, code = 'PRODUCT_CONFLICT') => new AppError(m, 409, { code });
@@ -16,7 +16,30 @@ export async function listPublic(input) { const where = { isActive: true, delete
 export async function listAdmin(input) { const where = { ...(input.isActive === undefined ? {} : { isActive: input.isActive }), ...(input.categoryId ? { categoryId: input.categoryId } : {}), ...(input.search ? { OR: [{ name: { contains: input.search, mode: 'insensitive' } }, { sku: { contains: input.search, mode: 'insensitive' } }] } : {}) }; const [items, total] = await Promise.all([prisma.product.findMany({ where, include, orderBy: orderBy[input.sort], skip: (input.page - 1) * input.pageSize, take: input.pageSize }), prisma.product.count({ where })]); return { items, total }; }
 export async function getPublic(id) { const product = await prisma.product.findFirst({ where: { id, isActive: true, deletedAt: null }, include }); if (!product) throw notFound(); return product; }
 export async function getAdmin(id) { const product = await prisma.product.findUnique({ where: { id }, include }); if (!product) throw notFound(); return product; }
-export async function createProduct(input) { await category(input.categoryId); assertDiscount(input); const slug = `${slugify(input.name) || 'product'}-${randomBytes(3).toString('hex')}`; try { return await prisma.product.create({ data: { ...input, slug, variants: { create: input.variants } }, include }); } catch (error) { if (error?.code === 'P2002') throw conflict('A product with this SKU already exists.', 'PRODUCT_SKU_TAKEN'); throw error; } }
+export async function createProduct(input) {
+  await category(input.categoryId);
+  assertDiscount(input);
+  const { images = [], ...productInput } = input;
+  const uploaded = [];
+  try {
+    for (const image of images ?? []) uploaded.push(await uploadProductImage(dataUri(image?.data)));
+    const primaryIndex = images.findIndex((image) => image?.isPrimary);
+    const slug = `${slugify(productInput.name) || 'product'}-${randomBytes(3).toString('hex')}`;
+    return await prisma.product.create({
+      data: {
+        ...productInput,
+        slug,
+        variants: { create: productInput.variants },
+        images: uploaded.length ? { create: uploaded.map((image, index) => ({ url: image.secure_url, publicId: image.public_id, sortOrder: index, isPrimary: primaryIndex >= 0 ? primaryIndex === index : index === 0 })) } : undefined,
+      },
+      include,
+    });
+  } catch (error) {
+    await Promise.allSettled(uploaded.map((image) => destroyProductImage(image.public_id)));
+    if (error?.code === 'P2002') throw conflict('A product with this SKU already exists.', 'PRODUCT_SKU_TAKEN');
+    throw error;
+  }
+}
 export async function updateProduct(id, changes) { const current = await getAdmin(id); if (changes.categoryId) await category(changes.categoryId); const candidate = { ...current, ...changes }; assertDiscount(candidate); try { return await prisma.product.update({ where: { id }, data: changes, include }); } catch (error) { if (error?.code === 'P2002') throw conflict('A product with this SKU already exists.', 'PRODUCT_SKU_TAKEN'); throw error; } }
 export async function archiveProduct(id) { await getAdmin(id); return prisma.$transaction(async (tx) => tx.product.update({ where: { id }, data: { isActive: false, deletedAt: new Date(), variants: { updateMany: { where: { deletedAt: null }, data: { isActive: false } } } }, include })); }
 function dataUri(value) { if (typeof value !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(value)) throw new AppError('Images must be JPEG, PNG, or WebP data URIs.', 400, { code: 'VALIDATION_ERROR' }); const bytes = Buffer.byteLength(value.slice(value.indexOf(',') + 1), 'base64'); if (bytes > 5 * 1024 * 1024) throw new AppError('Each image must be at most 5 MB.', 400, { code: 'VALIDATION_ERROR' }); return value; }

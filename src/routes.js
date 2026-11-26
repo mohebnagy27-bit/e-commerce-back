@@ -15,6 +15,9 @@ import addressRoutes from './modules/addresses/address.routes.js';
 import dashboardRoutes from './modules/dashboard/dashboard.routes.js';
 import productRoutes from './modules/products/product.routes.js';
 import adminProductRoutes from './modules/products/adminProduct.routes.js';
+import { adminContentRoutes, publicContentRoutes } from './modules/content/content.routes.js';
+import { adminContactRoutes, contactRoutes } from './modules/contact/contact.routes.js';
+import adminAssetRoutes from './modules/assets/asset.routes.js';
 
 
 const router = Router();
@@ -45,5 +48,10 @@ router.use('/addresses', addressRoutes);
 router.use('/admin/dashboard', dashboardRoutes);
 router.use('/products', productRoutes);
 router.use('/admin/products', adminProductRoutes);
+router.use('/content', publicContentRoutes);
+router.use('/admin/content', adminContentRoutes);
+router.use('/contact-messages', contactRoutes);
+router.use('/admin/contact-messages', adminContactRoutes);
+router.use('/admin/assets', adminAssetRoutes);
 
 export default router;

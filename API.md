@@ -113,6 +113,22 @@ Validation-error example:
 
 `statistics.summary` returns `totalOrders`, `totalCategories`, `totalProducts`, `paidRevenue`, and `paidPaymentCount`. `salesChart` contains `{ date, revenue, paymentCount }`. Pending payments and cancelled orders never count as paid revenue.
 
+## Storefront content and contact messages
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/content` | Public | Active database-backed storefront content, ordered by `sortOrder`. |
+| GET | `/api/admin/content` | Admin | All storefront content items. |
+| POST | `/api/admin/content` | Admin | Create `{ key, value, isActive?, sortOrder? }`; `value` is a JSON object or array. |
+| GET / PATCH / DELETE | `/api/admin/content/:key` | Admin | Read, edit, or remove a content item. |
+| POST | `/api/contact-messages` | Public | Send `{ name, email, subject, message }`; rate limited and stored for admins. |
+| GET | `/api/admin/contact-messages` | Admin | List customer contact messages, newest first. |
+| PATCH | `/api/admin/contact-messages/:messageId/read` | Admin | Mark a contact message as read. |
+| GET / POST | `/api/admin/assets` | Admin | List uploaded site images or upload one `{ data, sectionKey? }`; JPEG, PNG, and WebP data URIs only. |
+| DELETE | `/api/admin/assets/:assetId` | Admin | Delete an unreferenced site image from the database and Cloudinary. |
+
+The customer frontend reads keys such as `about` and `contact` from `/api/content`. Separate `announcement-*` and `hero-slide-*` records support individual active states and display order; grouped `announcements` and `hero-slides` values remain supported for compatibility. Content JSON is intentionally stored in the database so the admin dashboard can update it without a frontend deployment.
+
 ## Environment and external integrations
 
 Required configuration is documented in `.env.example`: database URLs, JWT secret, CORS origin, cookies, proxy hops, Google OAuth, Cloudinary, and seed-admin fields. Product image management uses Cloudinary server-side only; configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`, then use the image endpoints above. Data-URI uploads are validated before provider calls. No Visa gateway provider, credentials, webhook secret, or Visa integration exists in this repository; no Visa payment session or webhook is currently available.

@@ -6,7 +6,9 @@ import {
   deleteCategory,
   getAdminCategory,
   listAdminCategories,
+  removeCategoryImage,
   setCategoryStatus,
+  uploadCategoryImage,
   updateCategory,
 } from './category.controller.js';
 
@@ -19,6 +21,8 @@ router.post('/', createCategory);
 router.get('/:id', getAdminCategory);
 router.patch('/:id/status', setCategoryStatus);
 router.patch('/:id', updateCategory);
+router.post('/:id/image', uploadCategoryImage);
+router.delete('/:id/image', removeCategoryImage);
 router.delete('/:id', deleteCategory);
 
 export default router;

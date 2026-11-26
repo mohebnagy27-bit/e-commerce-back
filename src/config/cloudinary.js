@@ -11,3 +11,5 @@ function client() {
 }
 export async function uploadProductImage(data) { return client().uploader.upload(data, { folder: 'paulas-ecommerce/products', resource_type: 'image' }); }
 export async function destroyProductImage(publicId) { return client().uploader.destroy(publicId, { resource_type: 'image', invalidate: true }); }
+export async function uploadSiteImage(data) { return client().uploader.upload(data, { folder: 'paulas-ecommerce/site', resource_type: 'image' }); }
+export async function uploadCategoryImage(data) { return client().uploader.upload(data, { folder: 'paulas-ecommerce/categories', resource_type: 'image' }); }

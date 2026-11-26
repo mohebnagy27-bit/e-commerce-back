@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../utils/AppError.js';
 import { slugify } from './category.validation.js';
+import { destroyProductImage, uploadCategoryImage } from '../../config/cloudinary.js';
 
 const PUBLIC_SELECT = { id: true, name: true, slug: true, description: true, imageUrl: true };
 
@@ -75,26 +76,31 @@ export async function getAdminCategory(id) {
   return category;
 }
 
-export async function createCategory(input) {
+export async function createCategory(input, imageDataValue) {
   const explicitSlug = input.slug !== undefined;
   const baseSlug = explicitSlug
     ? input.slug
     : slugify(input.name) || `category-${randomBytes(3).toString('hex')}`;
   const { slug: ignored, ...fields } = input;
 
+  const uploaded = imageDataValue === undefined ? null : await uploadCategoryImage(imageData(imageDataValue));
   for (let attempt = 0; attempt < MAX_SLUG_ATTEMPTS; attempt += 1) {
     const slug = attempt === 0 ? baseSlug : `${baseSlug}-${randomBytes(2).toString('hex')}`;
 
     try {
-      return await prisma.category.create({ data: { ...fields, slug }, select: ADMIN_SELECT });
+      return await prisma.category.create({
+        data: { ...fields, slug, ...(uploaded ? { imageUrl: uploaded.secure_url, imagePublicId: uploaded.public_id } : {}) },
+        select: ADMIN_SELECT,
+      });
     } catch (error) {
-      if (error?.code !== 'P2002') throw error;
-      if (!isSlugConflict(error)) throw nameTaken();
-      if (explicitSlug) throw slugTaken();
+      if (error?.code !== 'P2002') { if (uploaded) await destroyProductImage(uploaded.public_id).catch(() => undefined); throw error; }
+      if (!isSlugConflict(error)) { if (uploaded) await destroyProductImage(uploaded.public_id).catch(() => undefined); throw nameTaken(); }
+      if (explicitSlug) { if (uploaded) await destroyProductImage(uploaded.public_id).catch(() => undefined); throw slugTaken(); }
       // Auto-generated slug collided: retry with a random suffix.
     }
   }
 
+  if (uploaded) await destroyProductImage(uploaded.public_id).catch(() => undefined);
   throw slugTaken();
 }
 
@@ -124,4 +130,67 @@ export async function deleteCategory(id) {
     if (error?.code === 'P2025') throw notFound();
     throw error;
   }
+}
+
+function imageData(value) {
+  if (typeof value !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(value)) {
+    throw new AppError('Images must be JPEG, PNG, or WebP data URIs.', 400, { code: 'VALIDATION_ERROR' });
+  }
+  if (Buffer.byteLength(value.slice(value.indexOf(',') + 1), 'base64') > 5 * 1024 * 1024) {
+    throw new AppError('Each image must be at most 5 MB.', 400, { code: 'VALIDATION_ERROR' });
+  }
+  return value;
+}
+
+export async function replaceCategoryImage(id, data) {
+  const current = await getAdminCategory(id);
+  const uploaded = await uploadCategoryImage(imageData(data));
+  let updated;
+  try {
+    updated = await prisma.category.update({
+      where: { id },
+      data: { imageUrl: uploaded.secure_url, imagePublicId: uploaded.public_id },
+      select: ADMIN_SELECT,
+    });
+  } catch (error) {
+    await destroyProductImage(uploaded.public_id).catch(() => undefined);
+    throw error;
+  }
+  if (current.imagePublicId) {
+    try {
+      await destroyProductImage(current.imagePublicId);
+    } catch (error) {
+      await prisma.category.update({
+        where: { id },
+        data: { imageUrl: current.imageUrl, imagePublicId: current.imagePublicId },
+      });
+      await destroyProductImage(uploaded.public_id).catch(() => undefined);
+      throw new AppError('Cloudinary deletion failed; the previous category image was restored.', 502, {
+        code: 'CLOUDINARY_DELETE_FAILED',
+      });
+    }
+  }
+  return updated;
+}
+
+export async function removeCategoryImage(id) {
+  const current = await getAdminCategory(id);
+  if (!current.imagePublicId) return current;
+  const updated = await prisma.category.update({
+    where: { id },
+    data: { imageUrl: null, imagePublicId: null },
+    select: ADMIN_SELECT,
+  });
+  try {
+    await destroyProductImage(current.imagePublicId);
+  } catch (error) {
+    await prisma.category.update({
+      where: { id },
+      data: { imageUrl: current.imageUrl, imagePublicId: current.imagePublicId },
+    });
+    throw new AppError('Cloudinary deletion failed; the category image was restored and may be retried.', 502, {
+      code: 'CLOUDINARY_DELETE_FAILED',
+    });
+  }
+  return updated;
 }
