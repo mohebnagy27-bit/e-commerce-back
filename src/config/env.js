@@ -55,6 +55,12 @@ function readTrustProxy() {
   return hops > 0 ? hops : false;
 }
 
+function readGoogleClientId() {
+  const value = process.env.GOOGLE_CLIENT_ID?.trim();
+  // Keep the documented example value from accidentally masquerading as setup.
+  return value && value !== 'YOUR_GOOGLE_OAUTH_CLIENT_ID' ? value : undefined;
+}
+
 const cookieSecure = readBoolean('COOKIE_SECURE', isProduction);
 const cookieSameSite = readSameSite();
 
@@ -76,7 +82,7 @@ export const env = Object.freeze({
   jwtAccessExpiresIn: readDuration('JWT_ACCESS_EXPIRES_IN', '15m'),
   refreshTokenDaysCustomer: readPositiveInt('REFRESH_TOKEN_EXPIRES_DAYS_CUSTOMER', 30),
   refreshTokenDaysAdmin: readPositiveInt('REFRESH_TOKEN_EXPIRES_DAYS_ADMIN', 7),
-  googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || undefined,
+  googleClientId: readGoogleClientId(),
 
   cookieSecure,
   cookieSameSite,

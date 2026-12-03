@@ -73,7 +73,10 @@ export function validateStatusUpdate(body) {
 export function validateListQuery(query) {
   const status = query?.status;
   if (status !== undefined && !STATUSES.has(status)) throw new AppError('Validation failed.', 400, { code: 'VALIDATION_ERROR', details: [{ field: 'status', message: 'status is invalid.' }] });
+  const paymentMethod = query?.paymentMethod;
+  if (paymentMethod !== undefined && !METHODS.has(paymentMethod)) throw new AppError('Validation failed.', 400, { code: 'VALIDATION_ERROR', details: [{ field: 'paymentMethod', message: 'paymentMethod is invalid.' }] });
   const page = Number(query?.page ?? 1); const pageSize = Number(query?.pageSize ?? 20);
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) throw new AppError('Validation failed.', 400, { code: 'VALIDATION_ERROR' });
-  return { status, page, pageSize };
+  const search = typeof query?.search === 'string' ? query.search.trim().slice(0, 120) : '';
+  return { status, paymentMethod, search, page, pageSize };
 }

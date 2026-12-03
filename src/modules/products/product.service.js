@@ -42,6 +42,21 @@ export async function createProduct(input) {
 }
 export async function updateProduct(id, changes) { const current = await getAdmin(id); if (changes.categoryId) await category(changes.categoryId); const candidate = { ...current, ...changes }; assertDiscount(candidate); try { return await prisma.product.update({ where: { id }, data: changes, include }); } catch (error) { if (error?.code === 'P2002') throw conflict('A product with this SKU already exists.', 'PRODUCT_SKU_TAKEN'); throw error; } }
 export async function archiveProduct(id) { await getAdmin(id); return prisma.$transaction(async (tx) => tx.product.update({ where: { id }, data: { isActive: false, deletedAt: new Date(), variants: { updateMany: { where: { deletedAt: null }, data: { isActive: false } } } }, include })); }
+export async function unarchiveProduct(id) {
+  await getAdmin(id);
+  // Earlier archive operations deactivated each non-deleted variant with the product.
+  // Restore those variants together so the restored product can actually be purchased;
+  // soft-deleted variants are deliberately left untouched to preserve order history.
+  return prisma.product.update({
+    where: { id },
+    data: {
+      isActive: true,
+      deletedAt: null,
+      variants: { updateMany: { where: { deletedAt: null }, data: { isActive: true } } },
+    },
+    include,
+  });
+}
 function dataUri(value) { if (typeof value !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(value)) throw new AppError('Images must be JPEG, PNG, or WebP data URIs.', 400, { code: 'VALIDATION_ERROR' }); const bytes = Buffer.byteLength(value.slice(value.indexOf(',') + 1), 'base64'); if (bytes > 5 * 1024 * 1024) throw new AppError('Each image must be at most 5 MB.', 400, { code: 'VALIDATION_ERROR' }); return value; }
 export async function uploadImages(productId, images) { await getAdmin(productId); if (!Array.isArray(images) || !images.length || images.length > 10) throw new AppError('images must contain 1 to 10 images.', 400, { code: 'VALIDATION_ERROR' }); const uploaded = []; try { for (const item of images) uploaded.push(await uploadProductImage(dataUri(item?.data))); } catch (error) { await Promise.allSettled(uploaded.map((item) => destroyProductImage(item.public_id))); throw error; } try { return await prisma.$transaction(async (tx) => { const max = await tx.productImage.aggregate({ where: { productId }, _max: { sortOrder: true } }); const existingPrimary = await tx.productImage.count({ where: { productId, isPrimary: true } }); const primaryIndex = images.findIndex((item) => item?.isPrimary); if (primaryIndex >= 0) await tx.productImage.updateMany({ where: { productId }, data: { isPrimary: false } }); await tx.productImage.createMany({ data: uploaded.map((item, index) => ({ productId, url: item.secure_url, publicId: item.public_id, sortOrder: (max._max.sortOrder ?? -1) + index + 1, isPrimary: primaryIndex >= 0 ? index === primaryIndex : existingPrimary === 0 && index === 0 })) }); return tx.productImage.findMany({ where: { productId }, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] }); }); } catch (error) { await Promise.allSettled(uploaded.map((item) => destroyProductImage(item.public_id))); throw error; } }
 export async function reorderImages(productId, imageIds) { const images = await prisma.productImage.findMany({ where: { productId }, select: { id: true } }); if (!Array.isArray(imageIds) || imageIds.length !== images.length || new Set(imageIds).size !== images.length || imageIds.some((id) => !images.some((image) => image.id === id))) throw new AppError('imageIds must contain every image of this product exactly once.', 400, { code: 'VALIDATION_ERROR' }); await prisma.$transaction(imageIds.map((id, sortOrder) => prisma.productImage.update({ where: { id }, data: { sortOrder } }))); return prisma.productImage.findMany({ where: { productId }, orderBy: { sortOrder: 'asc' } }); }

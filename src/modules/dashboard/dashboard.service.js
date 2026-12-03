@@ -5,7 +5,9 @@ import { formatMoney } from '../../utils/money.js';
 const paidRevenueWhere = (range) => ({
   status: 'PAID',
   paidAt: { gte: range.from, lt: range.endExclusive },
-  order: { status: { not: 'CANCELLED' } },
+  // PAID is not enough: a returned order is no longer retained revenue even
+  // while its payment record remains PAID pending an external refund.
+  order: { status: { notIn: ['CANCELLED', 'RETURNED'] } },
 });
 
 async function revenueFor(range) {
@@ -34,7 +36,7 @@ export async function getDashboardStatistics({ from, to, endExclusive, interval 
     FROM payments p
     INNER JOIN orders o ON o.id = p.order_id
     WHERE p.status = 'PAID'
-      AND o.status <> 'CANCELLED'
+      AND o.status NOT IN ('CANCELLED', 'RETURNED')
       AND p.paid_at >= ${from}
       AND p.paid_at < ${endExclusive}
     GROUP BY 1

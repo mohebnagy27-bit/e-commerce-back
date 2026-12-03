@@ -176,6 +176,18 @@ describe('Orders and checkout', () => {
     assert.equal(order.statusHistory.filter((entry) => entry.toStatus === 'CANCELLED').length, 1);
   });
 
+  it('gives admins paginated order summaries with customer email and individual-unit counts', async () => {
+    const { product, variant } = await createTestProduct({ stockQuantity: 5 });
+    const created = await checkout(product, variant, { items: [{ productId: product.id, variantId: variant.id, quantity: 3 }] });
+    const list = await asAdmin('GET', `/api/admin/orders?search=${encodeURIComponent(created.body.data.order.orderNumber)}&page=1&pageSize=10`);
+    assert.equal(list.status, 200);
+    assert.equal(list.body.data.total, 1);
+    assert.equal(list.body.data.totalPages, 1);
+    assert.equal(list.body.data.orders[0].customerName, 'Mona Ali');
+    assert.equal(list.body.data.orders[0].customerEmail, customer.email);
+    assert.deepEqual(list.body.data.orders[0].items, [{ quantity: 3 }]);
+  });
+
   it('enforces admin transition rules, records the admin actor, and leaves returned stock/payment untouched', async () => {
     const { product, variant } = await createTestProduct({ stockQuantity: 2 });
     const created = await checkout(product, variant, { paymentMethod: 'VISA' });

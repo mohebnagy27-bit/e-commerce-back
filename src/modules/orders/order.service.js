@@ -51,7 +51,37 @@ async function buildOrder(tx, user, input, value) {
 export async function checkout(user, input) { const value = fingerprint(input); for (let attempt = 0; attempt < MAX_TRANSACTION_ATTEMPTS; attempt += 1) { const existing = await existingOrder(prisma, user.id, input.checkoutKey, value); if (existing) return { order: existing, repeated: true }; try { return await prisma.$transaction((tx) => buildOrder(tx, user, input, value), { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }); } catch (error) { if (error?.code === 'P2034') continue; if (error?.code === 'P2002') { const winner = await existingOrder(prisma, user.id, input.checkoutKey, value); if (winner) return { order: winner, repeated: true }; continue; } throw error; } } throw conflict('Checkout conflicted with another request. Please retry.', 'CHECKOUT_CONFLICT'); }
 export function listCustomerOrders(userId, { page, pageSize }) { return prisma.order.findMany({ where: { userId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }); }
 export async function getCustomerOrder(userId, id) { const order = await prisma.order.findFirst({ where: { id, userId }, include: DETAILS }); if (!order) throw new AppError('Order not found.', 404, { code: 'ORDER_NOT_FOUND' }); return order; }
-export function listAdminOrders({ status, page, pageSize }) { return prisma.order.findMany({ where: status ? { status } : {}, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }); }
+export async function listAdminOrders({ status, paymentMethod, search, page, pageSize }) {
+  const where = {
+    ...(status ? { status } : {}),
+    ...(paymentMethod ? { paymentMethod } : {}),
+    ...(search ? { OR: [
+      { orderNumber: { contains: search, mode: 'insensitive' } },
+      { customerName: { contains: search, mode: 'insensitive' } },
+      { customerEmail: { contains: search, mode: 'insensitive' } },
+    ] } : {}),
+  };
+  const overviewWhere = {
+    ...(paymentMethod ? { paymentMethod } : {}),
+    ...(search ? { OR: [
+      { orderNumber: { contains: search, mode: 'insensitive' } },
+      { customerName: { contains: search, mode: 'insensitive' } },
+      { customerEmail: { contains: search, mode: 'insensitive' } },
+    ] } : {}),
+  };
+  const [items, total, statusGroups] = await Promise.all([
+    prisma.order.findMany({
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      include: { items: { select: { quantity: true } } },
+    }),
+    prisma.order.count({ where }),
+    prisma.order.groupBy({ by: ['status'], where: overviewWhere, _count: { _all: true } }),
+  ]);
+  return { items, total, statusCounts: Object.fromEntries(statusGroups.map((row) => [row.status, row._count._all])) };
+}
 export async function getAdminOrder(id) { const order = await prisma.order.findUnique({ where: { id }, include: DETAILS }); if (!order) throw new AppError('Order not found.', 404, { code: 'ORDER_NOT_FOUND' }); return order; }
 async function transition(tx, order, status, actorId, note) { if (!transitions[order.status].has(status)) throw conflict(`Cannot change an order from ${order.status} to ${status}.`, 'INVALID_ORDER_TRANSITION'); const cancelling = status === 'CANCELLED'; const changed = await tx.order.updateMany({ where: { id: order.id, status: order.status, ...(cancelling ? { stockRestoredAt: null } : {}) }, data: { status, ...(cancelling ? { stockRestoredAt: new Date() } : {}) } }); if (changed.count !== 1) throw conflict('Order changed concurrently. Reload and try again.', 'ORDER_STATUS_CONFLICT'); if (cancelling) { const items = await tx.orderItem.findMany({ where: { orderId: order.id } }); for (const item of items) if (!(await applyStockDelta(tx, item.variantId, item.quantity, { allowArchived: true }))) throw conflict('Inventory could not be restored.', 'INVENTORY_RESTORE_FAILED'); } await tx.orderStatusHistory.create({ data: { orderId: order.id, fromStatus: order.status, toStatus: status, changedById: actorId, note } }); return tx.order.findUnique({ where: { id: order.id }, include: DETAILS }); }
 async function serializableOrderTransaction(work) {

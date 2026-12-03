@@ -33,11 +33,31 @@ describe('Products and product images', () => {
     assert.equal((await call('GET',`/api/products/${first.body.data.product.id}`)).status,404);
     const adminArchived=await call('GET','/api/admin/products?isActive=false',{token:adminToken});assert.ok(adminArchived.body.data.products.some((p)=>p.id===first.body.data.product.id));
   });
+  it('restores an archived product without deleting its images or changing historical identifiers', async()=>{
+    const created=await create(); const id=created.body.data.product.id;
+    await prisma.productImage.create({ data: { productId:id, url:'https://cloud.example/kept.png', publicId:`test/kept-${randomUUID()}`, isPrimary:true } });
+    assert.equal((await call('DELETE',`/api/admin/products/${id}`,{token:adminToken})).status,200);
+    const restored=await call('POST',`/api/admin/products/${id}/unarchive`,{token:adminToken,body:{}});
+    assert.equal(restored.status,200); assert.equal(restored.body.data.product.id,id); assert.equal(restored.body.data.product.isActive,true); assert.equal(restored.body.data.product.deletedAt,null);
+    assert.equal(restored.body.data.product.variants[0].isActive,true);
+    assert.equal(await prisma.productImage.count({where:{productId:id}}),1);
+    assert.equal((await call('GET',`/api/products/${id}`)).status,200);
+  });
   it('supports partial updates without overwriting variants and preserves historical order references', async()=>{
     const created=await create();const id=created.body.data.product.id;const before=await prisma.productVariant.findFirst({where:{productId:id}});const update=await call('PATCH',`/api/admin/products/${id}`,{token:adminToken,body:{name:'Renamed',categoryId:otherCategory.id}});assert.equal(update.status,200);assert.equal(update.body.data.product.price,'100.00');assert.equal((await prisma.productVariant.findUnique({where:{id:before.id}})).stockQuantity,4);assert.equal(update.body.data.product.category.id,otherCategory.id);
   });
   it('uploads, reorders, changes primary image, and deletes the exact Cloudinary asset', async()=>{
     const created=await create();const id=created.body.data.product.id;let uploadNumber=0;const destroyed=[];mock.method(cloudinary.uploader,'upload',async()=>({secure_url:`https://cloud.example/${++uploadNumber}.png`,public_id:`test/${uploadNumber}`}));mock.method(cloudinary.uploader,'destroy',async(idToDelete)=>{destroyed.push(idToDelete);return {result:'ok'};});process.env.CLOUDINARY_CLOUD_NAME='test';process.env.CLOUDINARY_API_KEY='test';process.env.CLOUDINARY_API_SECRET='test';const image='data:image/png;base64,aGVsbG8=';const upload=await call('POST',`/api/admin/products/${id}/images`,{token:adminToken,body:{images:[{data:image,isPrimary:true},{data:image}]}});assert.equal(upload.status,201);assert.equal(upload.body.data.images.length,2);const [one,two]=upload.body.data.images;assert.equal(upload.body.data.images.filter((item)=>item.isPrimary).length,1);assert.equal((await call('PUT',`/api/admin/products/${id}/images/order`,{token:adminToken,body:{imageIds:[two.id,one.id]}})).status,200);const primary=await call('PUT',`/api/admin/products/${id}/images/${two.id}/primary`,{token:adminToken});assert.equal(primary.status,200);assert.equal((await call('DELETE',`/api/admin/products/${id}/images/${two.id}`,{token:adminToken})).status,200);assert.deepEqual(destroyed,['test/2']);
+  });
+  it('returns product-detail image URLs in display order with the selected primary image', async()=>{
+    const created=await create(); const id=created.body.data.product.id;
+    await prisma.productImage.createMany({ data: [
+      { productId:id, url:'https://cloud.example/second.png', publicId:`test/detail-second-${randomUUID()}`, sortOrder:1, isPrimary:false },
+      { productId:id, url:'https://cloud.example/primary.png', publicId:`test/detail-primary-${randomUUID()}`, sortOrder:0, isPrimary:true },
+    ] });
+    const detail=await call('GET',`/api/products/${id}`);
+    assert.equal(detail.status,200); assert.deepEqual(detail.body.data.product.images.map((image)=>image.url),['https://cloud.example/primary.png','https://cloud.example/second.png']);
+    assert.equal(detail.body.data.product.images[0].isPrimary,true);
   });
   it('rejects image access across products, non-admin upload, invalid data and Cloudinary failures', async()=>{
     mock.restoreAll();
